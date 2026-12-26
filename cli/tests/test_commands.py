@@ -1677,6 +1677,10 @@ class TestFileCat:
             (["--limit", "1"], None, 1, "utf-8", "first"),
             (["--offset", "9"], 9, None, "utf-8", ""),
             (
+                ["--offset", str(2**63 - 1), "--limit", str(2**63 - 1)],
+                2**63 - 1, 2**63 - 1, "utf-8", "",
+            ),
+            (
                 ["--offset", "2", "--limit", "2", "--encoding", "latin-1"],
                 2, 2, "latin-1", "café\nlast",
             ),
@@ -1706,7 +1710,7 @@ class TestFileCat:
         )
 
     @pytest.mark.parametrize("option", ["--offset", "--limit"])
-    @pytest.mark.parametrize("value", ["0", "-1", "1.5"])
+    @pytest.mark.parametrize("value", ["0", "-1", "1.5", str(2**63)])
     def test_invalid_line_range_fails_before_connecting(
         self, runner: CliRunner, option: str, value: str
     ) -> None:
