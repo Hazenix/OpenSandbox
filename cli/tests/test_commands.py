@@ -1670,18 +1670,68 @@ class TestSandboxHealth:
 
 
 class TestFileCat:
-    def test_cat_outputs_content(self, runner: CliRunner) -> None:
+    @pytest.mark.parametrize(
+        ("args", "offset", "limit", "encoding", "content"),
+        [
+            ([], None, None, "utf-8", "hello world\n"),
+            (["--limit", "1"], None, 1, "utf-8", "first"),
+            (["--offset", "9"], 9, None, "utf-8", ""),
+            (
+                ["--offset", str(2**63 - 1), "--limit", str(2**63 - 1)],
+                2**63 - 1, 2**63 - 1, "utf-8", "",
+            ),
+            (
+                ["--offset", "2", "--limit", "2", "--encoding", "latin-1"],
+                2, 2, "latin-1", "café\nlast",
+            ),
+        ],
+    )
+    def test_cat_outputs_content(
+        self,
+        runner: CliRunner,
+        args: list[str],
+        offset: int | None,
+        limit: int | None,
+        encoding: str,
+        content: str,
+    ) -> None:
         mock_sb = MagicMock()
-        mock_sb.files.read_file.return_value = "hello world"
+        mock_sb.files.read_file.return_value = content
         result = _invoke(
             runner,
-            ["file", "cat", "sb-1", "/etc/hostname"],
+            ["file", "cat", "sb-1", "/tmp/log", *args],
             sandbox=mock_sb,
             output_format="table",
         )
         assert result.exit_code == 0
-        assert "hello world" in result.output
-        mock_sb.files.read_file.assert_called_once_with("/etc/hostname", encoding="utf-8")
+        assert result.output == content
+        mock_sb.files.read_file.assert_called_once_with(
+            "/tmp/log", encoding=encoding, offset=offset, limit=limit
+        )
+
+    @pytest.mark.parametrize("option", ["--offset", "--limit"])
+    @pytest.mark.parametrize("value", ["0", "-1", "1.5", str(2**63)])
+    def test_invalid_line_range_fails_before_connecting(
+        self, runner: CliRunner, option: str, value: str
+    ) -> None:
+        with (
+            patch("opensandbox_cli.main.resolve_config", return_value={}),
+            patch("opensandbox_cli.main.ClientContext.connect_sandbox") as connect,
+        ):
+            result = runner.invoke(cli, ["file", "cat", "sb-1", "/tmp/log", option, value])
+        assert result.exit_code == 2
+        assert f"Invalid value for '{option}'" in result.output
+        connect.assert_not_called()
+
+    def test_cat_closes_on_read_error(self, runner: CliRunner) -> None:
+        sandbox = MagicMock()
+        sandbox.files.read_file.side_effect = OSError("read failed")
+        result = _invoke(
+            runner, ["file", "cat", "sb-1", "/tmp/log", "--limit", "2"], sandbox=sandbox
+        )
+        assert result.exit_code == 1
+        assert "read failed" in result.output
+        sandbox.close.assert_called_once()
 
 
 @pytest.mark.parametrize("command", ["write", "mkdir", "chmod"])

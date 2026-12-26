@@ -306,6 +306,7 @@ class TestSkillsCommands:
         assert "Minimal Closed Loops:" in result.output
         assert "Full Skill:" in result.output
         assert "osb file cat" in result.output
+        assert "--offset 101 --limit 20 -o raw" in result.output
 
     def test_show_prints_network_and_vault_skills(
         self,
