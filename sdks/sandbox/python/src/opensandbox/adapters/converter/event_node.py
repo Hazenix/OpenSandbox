@@ -50,8 +50,11 @@ class EventNodeResults(BaseModel):
     text: str | None = Field(default=None, alias="text")
 
     def get_text(self) -> str:
-        """Get the text representation of the result."""
-        return self.text or ""
+        """Prefer execd's text field, falling back to a plain MIME string."""
+        if self.text is not None:
+            return self.text
+        plain = (self.model_extra or {}).get("text/plain")
+        return plain if isinstance(plain, str) else ""
 
     def get_mime_properties(self) -> dict[str, str]:
         """Keep MIME strings verbatim and encode structured JSON for extra_properties."""
