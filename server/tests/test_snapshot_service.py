@@ -14,6 +14,7 @@
 
 from concurrent.futures import Future
 from datetime import datetime, timezone
+from pathlib import Path
 import sqlite3
 import threading
 from types import SimpleNamespace
@@ -36,6 +37,7 @@ from opensandbox_server.services.snapshot_models import (
     SnapshotStatusRecord,
 )
 from opensandbox_server.services import snapshot_service as snapshot_service_module
+from opensandbox_server.services.snapshot_repository import SnapshotListQuery, SnapshotListResult
 from opensandbox_server.services.snapshot_runtime import (
     SNAPSHOT_CREATE_CONFLICT_REASON,
     SNAPSHOT_PUBLISHING_REASON,
@@ -889,7 +891,7 @@ def test_background_sync_ignores_rows_that_are_not_creating(tmp_path) -> None:
 
 @pytest.mark.parametrize("complete_first", [False, True])
 def test_start_background_sync_watches_only_active_namespaces(
-    tmp_path, monkeypatch, complete_first
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, complete_first: bool
 ) -> None:
     monkeypatch.setattr(snapshot_service_module, "SNAPSHOT_RECOVERY_PAGE_SIZE", 2)
     repo = SQLiteSnapshotRepository(tmp_path / "snapshots.db")
@@ -918,7 +920,7 @@ def test_start_background_sync_watches_only_active_namespaces(
 
     list_snapshots = repo.list
 
-    def list_and_complete(query):
+    def list_and_complete(query: SnapshotListQuery) -> SnapshotListResult:
         result = list_snapshots(query)
         if complete_first and result.items and result.items[0].id == "snap-3":
             done = repo.get("snap-3")
