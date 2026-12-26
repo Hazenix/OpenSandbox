@@ -213,7 +213,8 @@ for (const kind of ["browser", "isolated", "node"]) {
         if (chunk.byteLength) bodyChunks++;
       }
     });
-    const expected = Buffer.alloc(1024 * 1024 + 2);
+    const tailLength = 4097;
+    const expected = Buffer.alloc(1024 * 1024 + 1 + tailLength);
     async function* parts() {
       const buffer = new Uint8Array(1024);
       for (let i = 0; i < 512; i++) {
@@ -221,16 +222,17 @@ for (const kind of ["browser", "isolated", "node"]) {
       }
       yield "x";
       yield new Uint8Array(512 * 1024).fill(42);
-      yield buffer.subarray(0, 1).fill(7);
+      const byte = buffer.subarray(0, 1);
+      for (let i = 0; i < tailLength; i++) yield byte.fill(i);
     }
     for (let i = 0; i < 512; i++) expected.fill(i, i * 1024, (i + 1) * 1024);
     expected[512 * 1024] = 120;
     expected.fill(42, 512 * 1024 + 1);
-    expected[expected.length - 1] = 7;
+    for (let i = 0; i < tailLength; i++) expected[expected.length - tailLength + i] = i;
 
     await upload(parts());
     assert.deepEqual(uploads[0].bytes, new Uint8Array(expected));
-    assert.ok(bodyChunks < 100, `got ${bodyChunks} multipart chunks`);
+    assert.ok(bodyChunks > 0 && bodyChunks < 100, `got ${bodyChunks} multipart chunks`);
   });
 
   test(`${kind} buffered upload preserves mixed parts and file metadata`, async () => {
