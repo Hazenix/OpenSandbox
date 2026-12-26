@@ -14,7 +14,7 @@
 
 const encoder = new TextEncoder();
 
-export function encodeUtf8(text: string): Uint8Array {
+export function encodeUtf8(text: string): Uint8Array<ArrayBuffer> {
   return encoder.encode(text);
 }
 
@@ -29,7 +29,7 @@ export function encodeUtf8(text: string): Uint8Array {
  * Other chunks, such as a `Blob`, throw. Guessing at their bytes would leave an
  * empty or truncated file.
  */
-export function toUploadBytes(chunk: unknown): Uint8Array {
+export function toUploadBytes(chunk: unknown): Uint8Array<ArrayBuffer> {
   if (typeof chunk === "string") return encodeUtf8(chunk);
   if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk.slice(0));
   if (ArrayBuffer.isView(chunk)) {
@@ -39,4 +39,44 @@ export function toUploadBytes(chunk: unknown): Uint8Array {
   throw new TypeError(
     `Cannot upload a stream chunk of type ${type}: chunks must be bytes or text`
   );
+}
+
+export function isReadableStream(v: unknown): v is ReadableStream<Uint8Array> {
+  return !!v && typeof (v as any).getReader === "function";
+}
+
+export function isAsyncIterable(v: unknown): v is AsyncIterable<Uint8Array> {
+  return !!v && typeof (v as any)[Symbol.asyncIterator] === "function";
+}
+
+export async function collectUploadBlob(
+  source: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>
+): Promise<Blob> {
+  const chunks: BlobPart[] = [];
+
+  if (isReadableStream(source)) {
+    const reader = source.getReader();
+    let completed = false;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          completed = true;
+          break;
+        }
+        if (value) chunks.push(toUploadBytes(value));
+      }
+    } finally {
+      if (!completed) {
+        await reader.cancel().catch(() => undefined);
+      }
+      reader.releaseLock();
+    }
+  } else {
+    for await (const chunk of source) {
+      chunks.push(toUploadBytes(chunk));
+    }
+  }
+
+  return new Blob(chunks, { type: "application/octet-stream" });
 }

@@ -48,6 +48,8 @@ async function createUploader(kind) {
     uploads.push({
       path: new URL(request.url).pathname,
       metadata: JSON.parse(await form.get("metadata").text()),
+      name: form.get("file").name,
+      type: form.get("file").type,
       bytes: new Uint8Array(await form.get("file").arrayBuffer()),
     });
     return Response.json({});
@@ -199,6 +201,23 @@ for (const kind of ["browser", "isolated", "node"]) {
   // The Node path starts sending before the producer is exhausted; only
   // buffering guarantees producer errors occur before an upload request.
   if (kind === "node") continue;
+
+  test(`${kind} buffered upload preserves mixed parts and file metadata`, async () => {
+    const { upload, uploads } = await createUploader(kind);
+    async function* parts() {
+      const buffer = new Uint8Array([0, 1, 2, 3]);
+      yield buffer.subarray(1, 3);
+      yield new Uint8Array(0);
+      buffer.fill(255);
+      yield new DataView(buffer.buffer, 1, 1);
+      yield "é";
+    }
+    await upload(parts());
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].name, "chunks.bin");
+    assert.equal(uploads[0].type, "application/octet-stream");
+    assert.deepEqual(uploads[0].bytes, new Uint8Array([1, 2, 255, 195, 169]));
+  });
 
   test(`${kind} buffered upload propagates producer errors before sending`, async () => {
     const { upload, uploads } = await createUploader(kind);
