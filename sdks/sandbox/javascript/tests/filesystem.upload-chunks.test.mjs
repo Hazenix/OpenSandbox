@@ -39,11 +39,13 @@ async function withBrowserRuntime(run) {
 
 async function createUploader(kind) {
   const uploads = [];
+  let uploadRequests = 0;
   const fetchImpl = async (input, init) => {
     const request = input instanceof Request ? input : new Request(input, init);
     if (request.method === "GET") {
       return Response.json({ created_at: "2026-01-01T00:00:00Z" });
     }
+    uploadRequests++;
     const form = await request.formData();
     uploads.push({
       path: new URL(request.url).pathname,
@@ -60,6 +62,7 @@ async function createUploader(kind) {
     : new FilesystemAdapter(createExecdClient(opts), opts);
   return {
     uploads,
+    get uploadRequests() { return uploadRequests; },
     upload(data) {
       const run = () => files.writeFiles([{ path: "/tmp/chunks.bin", data }]);
       return kind === "browser" ? withBrowserRuntime(run) : run();
@@ -234,6 +237,28 @@ for (const kind of ["browser", "isolated", "node"]) {
     await assert.rejects(() => upload(source()), (error) => error === failure);
     assert.equal(finalized, true);
     assert.deepEqual(uploads, []);
+  });
+
+  test(`${kind} buffered upload cancels an open stream on an invalid chunk`, async () => {
+    const uploader = await createUploader(kind);
+    let cancellations = 0;
+    const source = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Blob(["invalid"]));
+      },
+      cancel() {
+        cancellations++;
+        throw new Error("cancel failed");
+      },
+    });
+
+    await assert.rejects(() => uploader.upload(source), {
+      name: "TypeError",
+      message: /Cannot upload a stream chunk of type Blob/,
+    });
+    assert.equal(cancellations, 1);
+    assert.equal(source.locked, false);
+    assert.equal(uploader.uploadRequests, 0);
   });
 
   test(`${kind} buffered upload releases an errored stream reader`, async () => {
