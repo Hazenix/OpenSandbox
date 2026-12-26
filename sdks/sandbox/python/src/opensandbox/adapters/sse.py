@@ -22,7 +22,9 @@ from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator
 import httpx
 from httpx_sse import EventSource, ServerSentEvent
 
-_LEGACY_SEPARATOR = re.compile(rb"\r?\n\r?\n")
+# A required LF prefix lets the regex engine skip directly to line breaks.
+# Consume the first line's optional CR only once a separator is found.
+_LEGACY_SEPARATOR = re.compile(rb"\n\r?\n")
 
 
 class _LegacyJsonSseNormalizer:
@@ -72,7 +74,7 @@ class _LegacyJsonSseNormalizer:
         output: list[bytes] = []
         consumed = 0
         for match in _LEGACY_SEPARATOR.finditer(self._buffer, self._scan_offset):
-            frame = bytes(self._buffer[consumed : match.start()])
+            frame = bytes(self._buffer[consumed : match.start()]).removesuffix(b"\r")
             consumed = match.end()
             output.append(b"data: " + frame + b"\n\n")
         # A CRLF blank line may be split after any of its first three bytes.
