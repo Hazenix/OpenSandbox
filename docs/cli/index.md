@@ -166,6 +166,12 @@ osb terminal <sandbox-id> -w /workspace
 
 ### Files
 
+To read part of a text file, use `--offset` for the first line (1-based) and `--limit` for the maximum number of lines. Both accept positive integers. With only `--limit`, reading starts at line 1. With only `--offset`, reading continues to the end. In line mode, execd joins the selected lines with LF and does not append a final newline. Omit both flags to read the whole file as usual.
+
+```bash
+osb file cat <sandbox-id> /workspace/app.log --offset 101 --limit 20 -o raw
+```
+
 Regular-file downloads stage atomically into the target directory and replace the destination only after transfer succeeds (streaming directly when targeting `/dev/stdout`):
 
 ```bash

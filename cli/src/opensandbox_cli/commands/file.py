@@ -61,6 +61,8 @@ def file_group(ctx: click.Context) -> None:
 @click.argument("sandbox_id")
 @click.argument("path")
 @click.option("--encoding", default="utf-8", help="File encoding.")
+@click.option("--offset", type=click.IntRange(min=1), help="Starting line number (1-based).")
+@click.option("--limit", type=click.IntRange(min=1), help="Maximum number of lines to read.")
 @output_option("raw", help_text="Output format: raw.")
 @click.pass_obj
 @handle_errors
@@ -69,13 +71,15 @@ def file_cat(
     sandbox_id: str,
     path: str,
     encoding: str,
+    offset: int | None,
+    limit: int | None,
     output_format: str | None,
 ) -> None:
     """Read a file from the sandbox."""
     prepare_output(obj, output_format, allowed=("raw",), fallback="raw")
     sandbox = obj.connect_sandbox(sandbox_id)
     try:
-        content = sandbox.files.read_file(path, encoding=encoding)
+        content = sandbox.files.read_file(path, encoding=encoding, offset=offset, limit=limit)
         click.echo(content, nl=False)
     finally:
         sandbox.close()

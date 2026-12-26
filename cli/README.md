@@ -333,6 +333,8 @@ Requires an interactive TTY, and is supported on Unix, macOS, and Linux. If the 
 
 ### Work with files
 
+To read lines 101 through 120 of a log, use `osb file cat <sandbox-id> /workspace/app.log --offset 101 --limit 20 -o raw`. The sandbox selects the lines before sending them. Omit `--offset` to start at line 1 or `--limit` to read to the end.
+
 ```bash
 osb file upload <sandbox-id> ./local.txt /workspace/local.txt -o json
 osb file download <sandbox-id> /workspace/result.json ./result.json -o json
