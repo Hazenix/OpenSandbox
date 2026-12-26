@@ -171,7 +171,11 @@ _IDLE_TTLS = (
     ],
 )
 async def test_reap_min_ttl_preserves_fifo(
-    monkeypatch, elapsed, min_ttl, discarded, remaining
+    monkeypatch: pytest.MonkeyPatch,
+    elapsed: int,
+    min_ttl: int,
+    discarded: tuple[str, ...],
+    remaining: list[str],
 ) -> None:
     start = datetime.now(timezone.utc)
     monkeypatch.setattr("opensandbox._pool_store._now", lambda: start)
