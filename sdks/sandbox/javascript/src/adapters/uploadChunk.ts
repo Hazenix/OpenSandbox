@@ -49,10 +49,50 @@ export function isAsyncIterable(v: unknown): v is AsyncIterable<Uint8Array> {
   return !!v && typeof (v as any)[Symbol.asyncIterator] === "function";
 }
 
+// Node streams each Blob part separately when sending FormData.
+const MIN_UPLOAD_PART = 128 * 1024;
+const MAX_BATCH_BYTES = 512 * 1024;
+// Bound the number of live snapshots too, even for one-byte sources.
+const MAX_BATCH_CHUNKS = 4096;
+
 export async function collectUploadBlob(
   source: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>
 ): Promise<Blob> {
   const chunks: BlobPart[] = [];
+  const pending: Uint8Array<ArrayBuffer>[] = [];
+  let pendingBytes = 0;
+
+  function flush() {
+    if (!pending.length) return;
+    if (pending.length === 1) {
+      chunks.push(...pending);
+    } else {
+      const batch = new Uint8Array(pendingBytes);
+      let offset = 0;
+      for (const bytes of pending) {
+        batch.set(bytes, offset);
+        offset += bytes.length;
+      }
+      chunks.push(batch);
+    }
+    pending.length = 0;
+    pendingBytes = 0;
+  }
+
+  function append(chunk: unknown) {
+    const bytes = toUploadBytes(chunk);
+    if (!bytes.length) return;
+    if (bytes.length >= MIN_UPLOAD_PART) {
+      flush();
+      chunks.push(bytes);
+      return;
+    }
+    if (pendingBytes + bytes.length > MAX_BATCH_BYTES || pending.length >= MAX_BATCH_CHUNKS) {
+      flush();
+    }
+    pending.push(bytes);
+    pendingBytes += bytes.length;
+  }
 
   if (isReadableStream(source)) {
     const reader = source.getReader();
@@ -64,7 +104,7 @@ export async function collectUploadBlob(
           completed = true;
           break;
         }
-        if (value) chunks.push(toUploadBytes(value));
+        if (value) append(value);
       }
     } finally {
       if (!completed) {
@@ -74,9 +114,10 @@ export async function collectUploadBlob(
     }
   } else {
     for await (const chunk of source) {
-      chunks.push(toUploadBytes(chunk));
+      append(chunk);
     }
   }
 
+  flush();
   return new Blob(chunks, { type: "application/octet-stream" });
 }

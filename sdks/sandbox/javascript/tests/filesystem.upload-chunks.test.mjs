@@ -37,7 +37,7 @@ async function withBrowserRuntime(run) {
   }
 }
 
-async function createUploader(kind) {
+async function createUploader(kind, inspectBody) {
   const uploads = [];
   let uploadRequests = 0;
   const fetchImpl = async (input, init) => {
@@ -46,6 +46,7 @@ async function createUploader(kind) {
       return Response.json({ created_at: "2026-01-01T00:00:00Z" });
     }
     uploadRequests++;
+    if (inspectBody) await inspectBody(request.clone().body);
     const form = await request.formData();
     uploads.push({
       path: new URL(request.url).pathname,
@@ -204,6 +205,33 @@ for (const kind of ["browser", "isolated", "node"]) {
   // The Node path starts sending before the producer is exhausted; only
   // buffering guarantees producer errors occur before an upload request.
   if (kind === "node") continue;
+
+  test(`${kind} buffered upload batches small parts without reordering bytes`, async () => {
+    let bodyChunks = 0;
+    const { upload, uploads } = await createUploader(kind, async (body) => {
+      for await (const chunk of body) {
+        if (chunk.byteLength) bodyChunks++;
+      }
+    });
+    const expected = Buffer.alloc(1024 * 1024 + 2);
+    async function* parts() {
+      const buffer = new Uint8Array(1024);
+      for (let i = 0; i < 512; i++) {
+        yield buffer.fill(i);
+      }
+      yield "x";
+      yield new Uint8Array(512 * 1024).fill(42);
+      yield buffer.subarray(0, 1).fill(7);
+    }
+    for (let i = 0; i < 512; i++) expected.fill(i, i * 1024, (i + 1) * 1024);
+    expected[512 * 1024] = 120;
+    expected.fill(42, 512 * 1024 + 1);
+    expected[expected.length - 1] = 7;
+
+    await upload(parts());
+    assert.deepEqual(uploads[0].bytes, new Uint8Array(expected));
+    assert.ok(bodyChunks < 100, `got ${bodyChunks} multipart chunks`);
+  });
 
   test(`${kind} buffered upload preserves mixed parts and file metadata`, async () => {
     const { upload, uploads } = await createUploader(kind);
