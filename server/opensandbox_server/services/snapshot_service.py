@@ -29,6 +29,7 @@ change stream (Docker) complete inline as before.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -508,7 +509,7 @@ class PersistedSnapshotService(SnapshotService):
         if start_status_watch is None:
             return
         try:
-            namespaces = self._active_snapshot_namespaces()
+            namespaces = {record.namespace for record in self._iter_unfinished_snapshots()}
         except Exception as exc:  # noqa: BLE001 - catalog may be empty/unavailable
             logger.warning(f"Snapshot namespace scan failed while starting watches: {exc}")
             namespaces = set()
@@ -521,24 +522,26 @@ class PersistedSnapshotService(SnapshotService):
             ([SnapshotState.READY.value], SNAPSHOT_PUBLISHING_REASON),
         )
 
-    def _active_snapshot_namespaces(self) -> set[str | None]:
-        namespaces: set[str | None] = set()
+    def _iter_unfinished_snapshots(self) -> Iterator[SnapshotRecord]:
+        # Recovery or a concurrent worker can finish a row between pages.
+        # Offset pagination would skip rows in both recovery and watch startup.
         for states, reason in self._unfinished_query_filters():
-            page = 1
+            after: SnapshotRecord | None = None
             while True:
                 result = self._snapshot_repository.list(
                     SnapshotListQuery(
-                        page=page,
+                        page=1,
                         page_size=SNAPSHOT_RECOVERY_PAGE_SIZE,
                         states=states,
                         reason=reason,
+                        after_created_at=after.created_at if after is not None else None,
+                        after_id=after.id if after is not None else None,
                     )
                 )
-                namespaces.update(record.namespace for record in result.items)
+                yield from result.items
                 if len(result.items) < SNAPSHOT_RECOVERY_PAGE_SIZE:
                     break
-                page += 1
-        return namespaces
+                after = result.items[-1]
 
     @staticmethod
     def _is_publishing_ready(record: SnapshotRecord) -> bool:
@@ -890,38 +893,17 @@ class PersistedSnapshotService(SnapshotService):
         self._retire_runtime_snapshot_cr(updated)
 
     def recover_unfinished_snapshots(self) -> None:
-        # Walk every unfinished row once with a (created_at, id) keyset cursor.
-        # Offset pages are not stable here: recovery itself (inline retries,
-        # completed deletes, publishing convergence) and concurrent workers move
-        # rows out of the filter mid-scan, which shifts later rows onto pages
-        # that were already read.
-        for states, reason in self._unfinished_query_filters():
-            after: SnapshotRecord | None = None
-            while True:
-                result = self._snapshot_repository.list(
-                    SnapshotListQuery(
-                        page=1,
-                        page_size=SNAPSHOT_RECOVERY_PAGE_SIZE,
-                        states=states,
-                        reason=reason,
-                        after_created_at=after.created_at if after is not None else None,
-                        after_id=after.id if after is not None else None,
-                    )
+        for record in self._iter_unfinished_snapshots():
+            try:
+                self._recover_unfinished_snapshot(record)
+            except Exception as exc:  # noqa: BLE001
+                # A recovery error says nothing about the artifact. Leave
+                # the row retryable: completing it as Failed can lose a
+                # ready image or repeat cleanup for a Deleting row.
+                logger.warning(
+                    f"Failed to recover unfinished snapshot {record.id}: {exc}",
+                    exc_info=True,
                 )
-                for record in result.items:
-                    try:
-                        self._recover_unfinished_snapshot(record)
-                    except Exception as exc:  # noqa: BLE001
-                        # A recovery error says nothing about the artifact. Leave
-                        # the row retryable: completing it as Failed can lose a
-                        # ready image or repeat cleanup for a Deleting row.
-                        logger.warning(
-                            f"Failed to recover unfinished snapshot {record.id}: {exc}",
-                            exc_info=True,
-                        )
-                if len(result.items) < SNAPSHOT_RECOVERY_PAGE_SIZE:
-                    break
-                after = result.items[-1]
 
     def _recover_unfinished_snapshot(self, record: SnapshotRecord) -> bool:
         if self._is_publishing_ready(record):
