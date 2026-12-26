@@ -112,7 +112,7 @@ osb sandbox resume <sandbox-id> --timeout 1h -o json
 osb sandbox renew <sandbox-id> --timeout 30m -o json
 ```
 
-Template mode fixes the workload shape on the server: `--image`, `--resource`, `--resource-request`, `--entrypoint`, `--volumes-file`, and `--credential-proxy` cannot be combined with `--template`. Only `--timeout` (required), `--env`, `--metadata`, `--extension`, `--network-policy-file`, and `--secure-access` may accompany it. `--env KEY=VALUE` sets runtime environment overrides for new commands and sessions; it does not restart the template entrypoint. Only templates in the `Succeeded` phase can be used. See [Manage templates](#manage-templates).
+Template mode fixes the workload shape on the server: `--image`, `--resource`, `--resource-request`, `--entrypoint`, and `--credential-proxy` cannot be combined with `--template`. Set a finite lifetime with `--timeout`. Template mode accepts `--env`, `--metadata`, `--extension`, `--network-policy-file`, and `--secure-access`. Experimental `--volumes-file` support is limited to `Volume.pvc` mounts on volume-enabled Firecracker pools with a VirtIO-PCI template. Keep mount paths clear of active process working directories in the golden image. `--env KEY=VALUE` sets runtime environment overrides for new commands and sessions; it does not restart the template entrypoint. Only templates in the `Succeeded` phase can be used. See [Manage templates](#manage-templates).
 
 Create from a snapshot:
 
